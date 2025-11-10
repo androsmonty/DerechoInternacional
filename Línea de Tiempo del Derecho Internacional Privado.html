@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Línea de Tiempo del Derecho Internacional Privado</title>
+    <!-- Incluye Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Incluye la fuente Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Estilo para el botón de expansión */
+        .toggle-btn::after {
+            content: ' ▼';
+            font-size: 0.7em;
+            transition: transform 0.2s ease-in-out;
+            display: inline-block;
+        }
+        .toggle-btn.expanded::after {
+            transform: rotate(180deg);
+            content: ' ▲';
+        }
+
+        /* --- Estilos para Gemini --- */
+        @keyframes spinner {
+            to {transform: rotate(360deg);}
+        }
+        .loader {
+            animation: spinner 1s linear infinite;
+            border-top-color: #3b82f6 !important; /* Tailwind blue-500 */
+        }
+        .gemini-result {
+            white-space: pre-wrap; /* Respeta saltos de línea y espacios */
+            background-color: #f9fafb; /* gray-50 */
+            border: 1px solid #e5e7eb; /* gray-200 */
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+
+    <div class="container mx-auto max-w-4xl p-4 md:p-8">
+        
+        <header class="text-center mb-12">
+            <h1 class="text-3xl md:text-4xl font-bold text-gray-900 mb-2">Hitos del Derecho Internacional Privado</h1>
+            <p class="text-lg text-gray-600">Una línea de tiempo interactiva y su vinculación con Colombia</p>
+        </header>
+
+        <!-- Contenedor de la Línea de Tiempo -->
+        <div id="timeline-container" class="relative">
+            <!-- La línea vertical central (visible en pantallas medianas y grandes) -->
+            <div class="hidden md:block absolute left-1/2 top-0 h-full w-0.5 bg-gray-300" style="transform: translateX(-50%);"></div>
+            <!-- La línea vertical izquierda (visible en pantallas pequeñas) -->
+            <div class="block md:hidden absolute left-5 top-0 h-full w-0.5 bg-gray-300"></div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- API Key (Dejar en blanco, se proveerá en el entorno) ---
+        const apiKey = ""; // NO TOCAR: La clave de API se inyecta automáticamente.
+
+        /**
+         * Realiza una solicitud fetch con reintentos y retroceso exponencial.
+         */
+        async function fetchWithRetry(url, options, retries = 4, delay = 1000) {
+            try {
+                const response = await fetch(url, options);
+                if (!response.ok) {
+                    // Si la respuesta no es OK, intentar de nuevo si es un error de servidor (5xx)
+                    if (response.status >= 500 && retries > 0) {
+                        throw new Error(`Error de servidor: ${response.status}`);
+                    } else {
+                        // Si es un error de cliente (4xx) o se acabaron los reintentos, no reintentar.
+                        const errorData = await response.json().catch(() => ({ message: response.statusText }));
+                        console.error("Error en API (no se reintenta):", errorData);
+                        throw new Error(errorData.message || `Error ${response.status}`);
+                    }
+                }
+                return response.json();
+            } catch (error) {
+                console.warn(`Intento fallido. Reintentos restantes: ${retries - 1}. Error: ${error.message}`);
+                if (retries > 0) {
+                    await new Promise(res => setTimeout(res, delay));
+                    return fetchWithRetry(url, options, retries - 1, delay * 2);
+                } else {
+                    console.error('Error final de fetch tras reintentos:', error);
+                    throw error;
+                }
+            }
+        }
+
+        /**
+         * Llama a la API de Gemini para generar contenido.
+         * @param {string} prompt El prompt para enviar al modelo.
+         * @returns {Promise<string>} El texto generado.
+         */
+        async function callGeminiAPI(prompt) {
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            
+            const payload = {
+                contents: [{
+                    parts: [{ text: prompt }]
+                }],
+                // Opcional: Configuración de generación
+                generationConfig: {
+                    temperature: 0.5,
+                    topK: 1,
+                    topP: 1,
+                    maxOutputTokens: 256,
+                },
+                // Opcional: Configuración de seguridad
+                safetySettings: [
+                    { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
+                    { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
+                    { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
+                    { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
+                ]
+            };
+
+            try {
+                const result = await fetchWithRetry(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (result.candidates && result.candidates[0].content && result.candidates[0].content.parts[0].text) {
+                    return result.candidates[0].content.parts[0].text;
+                } else {
+                    console.error('Respuesta inesperada de la API:', result);
+                    // Manejar el caso de contenido bloqueado
+                    if (result.candidates && result.candidates[0].finishReason === 'SAFETY') {
+                        return "La respuesta fue bloqueada por motivos de seguridad.";
+                    }
+                    return "No se pudo generar el análisis (respuesta vacía).";
+                }
+            } catch (error) {
+                console.error('Error llamando a callGeminiAPI:', error);
+                throw error;
+            }
+        }
+
+
+        // --- Base de Datos de Hitos ---
+        // Se definen los 8 hitos con sus datos e íconos SVG (de Heroicons)
+        const milestones = [
+            {
+                id: 1,
+                title: "Tratados de Montevideo (1889)",
+                year_location: "12 de febrero de 1889, Montevideo (Congreso Sudamericano)",
+                scope: "Primeros tratados sudamericanos sobre Derecho Civil y Derecho Comercial internacional; regulaban domicilio, nacionalidad y locus actus.",
+                mechanism: "Aprobado en Colombia mediante Ley 33 de 1992 (que aprueba los Tratados de Montevideo de 1889).",
+                link_text: "Suin Juriscol | Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path fill-rule="evenodd" d="M7.5 6a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-1.5 0v-7.5a.75.75 0 0 1 .75-.75Z" clip-rule="evenodd" /><path fill-rule="evenodd" d="M8.25 3a.75.75 0 0 1 .75.75v.001A.75.75 0 0 1 8.25 4.5a.75.75 0 0 1-.75-.75V3.75a.75.75 0 0 1 .75-.75Zm2.004 14.005a.75.75 0 0 1 .75-.75h.001a.75.75 0 0 1 0 1.5h-.001a.75.75 0 0 1-.75-.75Zm.75-6.75a.75.75 0 0 0-1.5 0v7.5a.75.75 0 0 0 1.5 0v-7.5Zm3.001 5.005a.75.75 0 0 1 .75-.75h.001a.75.75 0 0 1 0 1.5h-.001a.75.75 0 0 1-.75-.75Zm.75-6.75a.75.75 0 0 0-1.5 0v7.5a.75.75 0 0 0 1.5 0v-7.5Z" clip-rule="evenodd" /><path fill-rule="evenodd" d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6Zm15 0a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6Z" clip-rule="evenodd" /></svg>`
+            },
+            {
+                id: 2,
+                title: "Instituto Internacional para la Unificación del Derecho Privado — UNIDROIT",
+                year_location: "1926 (reestablecido en 1940), sede: Roma",
+                scope: "Órgano técnico para armonización de reglas privadas; produce principios y convenciones (p. ej. Principles, Convenios).",
+                mechanism: "Colombia es miembro/participante histórico y utiliza principios UNIDROIT (soft law) como fuente interpretativa; los Principios UNIDROIT (2016) son referencia doctrinal adoptada en la práctica.",
+                link_text: "Unidroit | Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path d="M3.75 3v18h16.5V3H3.75ZM9 18.75H6v-3.75h3v3.75Zm0-5.25H6v-3.75h3v3.75Zm0-5.25H6V4.5h3v3.75Zm5.25 10.5h-3.75v-3.75h3.75v3.75Zm0-5.25h-3.75v-3.75h3.75v3.75Zm0-5.25h-3.75V4.5h3.75v3.75Zm5.25 10.5h-3.75v-3.75h3.75v3.75Zm0-5.25h-3.75v-3.75h3.75v3.75Zm0-5.25h-3.75V4.5h3.75v3.75Z" /></svg>`
+            },
+            {
+                id: 3,
+                title: "Código Bustamante — Convención de La Habana (1928)",
+                year_location: "1928, La Habana (VI Conferencia Panamericana)",
+                scope: "Código regional para Derecho Internacional Privado (fórmula domiciliaria y nacionalidad).",
+                mechanism: "Colombia suscribió el Código pero no lo ratificó; por tanto no forma parte del derecho interno vigente. (datos y observaciones en el referente).",
+                link_text: "Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path fill-rule="evenodd" d="M5.625 1.5c-1.036 0-1.875.84-1.875 1.875v17.25c0 1.035.84 1.875 1.875 1.875h12.75c1.035 0 1.875-.84 1.875-1.875V12.75A3.75 3.75 0 0 0 16.5 9h-1.875a1.875 1.875 0 0 1-1.875-1.875V3.375A3.75 3.75 0 0 0 9 1.5H5.625ZM12.75 1.5v7.5h7.5A3.75 3.75 0 0 1 16.5 12h-1.875a3.75 3.75 0 0 0-3.75-3.75V1.5Z" clip-rule="evenodd" /></svg>`
+            },
+            {
+                id: 4,
+                title: "Convenios de Varsovia y régimen de transporte aéreo",
+                year_location: "1929 (Varsovia) — con enmiendas (La Haya 1955, Montreal 1975)",
+                scope: "Unificó reglas sobre responsabilidad en transporte aéreo internacional — impacto en normas de conflicto y responsabilidad.",
+                mechanism: "Colombia ha adherido y regulado la incorporación mediante normas sectoriales y decretos (el Estado ha ratificado instrumentos relacionados al transporte aéreo).",
+                link_text: "Aerocivil+1",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path d="M12.378 1.602a.75.75 0 0 0-.756 0L.97 6.63c-.428.204-.633.72-.429 1.148L6.63 12.97l-2.73 4.69a.75.75 0 0 0 .15 1.025l2.006 1.158a.75.75 0 0 0 1.025-.15l4.69-2.73 5.188 6.091a.75.75 0 0 0 1.148-.429l5.028-11.407a.75.75 0 0 0-.15-.623L12.378 1.602ZM11.25 10.5a.75.75 0 0 0 0-1.5h.001a.75.75 0 1 0 0 1.5H11.25Z" /><path d="M12.75 12a.75.75 0 0 0 0-1.5h.001a.75.75 0 1 0 0 1.5H12.75Z" /><path d="M11.25 13.5a.75.75 0 0 0 0-1.5h.001a.75.75 0 1 0 0 1.5H11.25Z" /><path d="M12.75 15a.75.75 0 0 0 0-1.5h.001a.75.75 0 1 0 0 1.5H12.75Z" /><path d="M14.25 13.5a.75.75 0 0 0 0-1.5h.001a.75.75 0 1 0 0 1.5H14.25Z" /><path d="M15 12a.75.75 0 0 0 0-1.5h.001a.75.75 0 1 0 0 1.5H15Z" /></svg>`
+            },
+            {
+                id: 5,
+                title: "Tratado de Montevideo (revisión de 1940)",
+                year_location: "1940, Montevideo",
+                scope: "Actualizó y amplió reglas del 1889; introdujo nuevos puntos de conexión (más flexibilidad en materia civil/comercial).",
+                mechanism: "Colombia incorporó los Tratados de 1889 vía Ley 33 de 1992; el referente observa que la versión de 1940 no fue íntegramente incorporada por Colombia (colapso entre textos de 1889 y 1940).",
+                link_text: "Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path fill-rule="evenodd" d="M3 6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v2.25a.75.75 0 0 1-1.5 0V6A1.5 1.5 0 0 0 9 4.5H6A1.5 1.5 0 0 0 4.5 6v12A1.5 1.5 0 0 0 6 19.5h3a.75.75 0 0 1 0 1.5H6A3 3 0 0 1 3 18V6Z" clip-rule="evenodd" /><path d="M12 7.5a.75.75 0 0 1 .75.75v3a.75.75 0 0 1-1.5 0v-3a.75.75 0 0 1 .75-.75Z" /><path d="M13.5 9a.75.75 0 0 0 0 1.5h3a.75.75 0 0 0 0-1.5h-3Z" /><path fill-rule="evenodd" d="M12.75 15a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3v-6Zm1.5 0a1.5 1.5 0 0 0-1.5 1.5v6a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5v-6a1.5 1.5 0 0 0-1.5-1.5h-6Z" clip-rule="evenodd" /></svg>`
+            },
+            {
+                id: 6,
+                title: "CIDIP — Conferencias Especializadas Interamericanas (1975–2002)",
+                year_location: "CIDIP I–VI (Panamá, Montevideo, La Paz, etc.)",
+                scope: "Convenciones interamericanas específicas (arbitraje, cartas rogatorias, rest. menores, obligaciones alimentarias, contratos internacionales, etc.).",
+                mechanism: "Colombia ha ratificado varios instrumentos CIDIP (p. ej. arbitraje — Ley 44/1986; recepción de pruebas — Ley 31/1987; restitución internacional de menores — Ley 880/2004; tráfico de menores — Ley 470/1998). El Referente detalla qué instrumentos fueron ratificados y cuáles no.",
+                link_text: "Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path d="M4.5 6.375a.75.75 0 0 1 .75-.75h13.5a.75.75 0 0 1 .75.75v11.25a.75.75 0 0 1-.75.75H5.25a.75.75 0 0 1-.75-.75V6.375Z" /><path d="M-3.375 5.625a.75.75 0 0 1 .75-.75h13.5a.75.75 0 0 1 .75.75v11.25a.75.75 0 0 1-.75.75H-2.625a.75.75 0 0 1-.75-.75V5.625Z" /><path d="M12.75 6.375a.75.75 0 0 1 .75-.75h6.75a.75.75 0 0 1 .75.75v11.25a.75.75 0 0 1-.75.75H13.5a.75.75 0 0 1-.75-.75V6.375Z" /><path fill-rule="evenodd" d="M5.25 2.25a.75.75 0 0 0-.75.75v18c0 .414.336.75.75.75h13.5a.75.75 0 0 0 .75-.75V3a.75.75 0 0 0-.75-.75H5.25ZM9 3.75a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 .75.75v.001a.75.75 0 0 1-.75.75h-4.5a.75.75 0 0 1-.75-.75V3.75Z" clip-rule="evenodd" /></svg>`
+            },
+            {
+                id: 7,
+                title: "UNCITRAL (CNUDMI) y la Convención sobre Compraventa (CISG)",
+                year_location: "1966 (UNCITRAL); 1980 (CISG - Viena)",
+                scope: "Producción de convenios y leyes modelo para facilitar comercio (compraventa, arbitraje, insolvencia transfronteriza, comercio electrónico, mediación).",
+                mechanism: "Colombia ha incorporado varios instrumentos y leyes modelo de UNCITRAL: CISG (incorporación parcial/uso judicial según casos — Colombia adoptó la Convención de la ONU sobre contratos de compraventa internacional mediante Ley 518/1999), leyes modelo de arbitraje (Ley 1563/2012), y normas de insolvencia transfronteriza (art. 86–95 Ley 1116/2006).",
+                link_text: "CNUDMI | Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path fill-rule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h6a.75.75 0 0 0 0-1.5h-5.25V6Z" clip-rule="evenodd" /></svg>`
+            },
+            {
+                id: 8,
+                title: "Convención de Singapur sobre Mediación (2018)",
+                year_location: "2018 (aprobada por ONU); apertura a firma en 2019 (Singapur)",
+                scope: "Facilita la ejecución transfronteriza de acuerdos de mediación sin convertirlos en laudo o sentencia.",
+                mechanism: "El Congreso colombiano aprobó la adhesión en 2023; incorporación legislativa / proceso interno culminado (aprobación congresual en 2023).",
+                link_text: "Referente_pensamiento_Eje_3",
+                icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6"><path fill-rule="evenodd" d="M4.804 21.644a.75.75 0 0 1-1.06-1.06l3.89-3.89a.75.75 0 0 1 1.06 1.06l-3.89 3.89ZM6.864 18.54a.75.75 0 1 0-1.06-1.06l-3.89 3.89a.75.75 0 0 0 1.06 1.06l3.89-3.89Z" clip-rule="evenodd" /><path fill-rule="evenodd" d="m11.323 2.338-1.518 4.67a.75.75 0 0 0 .565.91l4.67 1.518a.75.75 0 0 0 .91-.565l1.518-4.67a.75.75 0 0 0-.91-.91l-4.67-1.518a.75.75 0 0 0-.565.91Zm6.364 6.364-.896-2.763-2.763-.896 2.763.896.896 2.763Z" clip-rule="evenodd" /><path fill-rule="evenodd" d="M12 1.5a.75.75 0 0 1 .75.75v.008a.75.75 0 0 1-1.5 0V2.25A.75.75 0 0 1 12 1.5ZM12 21.75a.75.75 0 0 0-.75.75v.008a.75.75 0 0 0 1.5 0V22.5a.75.75 0 0 0-.75-.75Z" clip-rule="evenodd" /><path d="M2.25 12.75a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 0 1.5H3a.75.75 0 0 1-.75-.75Zm18 0a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 0 1.5H21a.75.75 0 0 1-.75-.75Z" /><path fill-rule="evenodd" d="M15.932 15.932a.75.75 0 0 1-1.061 0l-3-3a.75.75 0 1 1 1.06-1.06l3 3a.75.75 0 0 1 0 1.06Zm-3.182-3.182a.75.75 0 0 0-1.061 0l-3 3a.75.75 0 1 0 1.06 1.06l3-3a.75.75 0 0 0 0-1.06Z" clip-rule="evenodd" /></svg>`
+            }
+        ];
+
+        // --- Lógica de Renderizado ---
+        document.addEventListener('DOMContentLoaded', () => {
+            const container = document.getElementById('timeline-container');
+            if (!container) return;
+
+            // Genera el HTML para cada hito
+            milestones.forEach((milestone, index) => {
+                const alignment = (index % 2 === 0) ? 'md:items-start md:pr-8' : 'md:items-end md:pl-8';
+                const textAlign = (index % 2 === 0) ? 'md:text-left' : 'md:text-right';
+                const cardMargin = (index % 2 === 0) ? 'md:mr-auto' : 'md:ml-auto';
+                const iconPosition = (index % 2 === 0) ? 'md:left-1/2 md:-ml-5' : 'md:left-1/2 md:-ml-5';
+
+                const itemHTML = `
+                <div class="timeline-item relative flex flex-col items-start mb-10 md:flex-row ${alignment}">
+                    
+                    <!-- Contenedor del Ícono (responsive) -->
+                    <div class="absolute left-5 top-0 w-10 h-10 bg-blue-600 text-white rounded-full flex items-center justify-center shadow-md z-10 
+                                md:relative ${iconPosition} md:top-0">
+                        ${milestone.icon}
+                    </div>
+
+                    <!-- Contenedor de la Tarjeta (responsive) -->
+                    <div class="relative w-full md:w-1/2 mt-12 md:mt-0 ml-16 md:ml-0 ${cardMargin}">
+                        <div class="bg-white p-6 rounded-lg shadow-xl border border-gray-200">
+                            
+                            <!-- Título y Año -->
+                            <h3 class="text-xl font-bold text-gray-900 ${textAlign}">${milestone.title}</h3>
+                            <p class="text-sm text-blue-700 font-medium mt-1 ${textAlign}">${milestone.year_location}</p>
+                            
+                            <!-- Ficha (Alcance) -->
+                            <p class="mt-3 text-gray-700 ${textAlign}">${milestone.scope}</p>
+
+                            <!-- Botón para expandir -->
+                            <div class="${textAlign} mt-4">
+                                <button class="toggle-btn text-sm font-semibold text-blue-600 hover:text-blue-800" data-target="details-${milestone.id}">
+                                    Ver más
+                                </button>
+                            </div>
+
+                            <!-- Contenido Colapsable -->
+                            <div id="details-${milestone.id}" class="hidden mt-4 pt-4 border-t border-gray-200">
+                                <h4 class="font-semibold text-gray-800 ${textAlign}">Mecanismo en Colombia</h4>
+                                <p class="text-gray-600 mt-1 ${textAlign}">${milestone.mechanism}</p>
+                                
+                                <div class="mt-3 ${textAlign}">
+                                    <a href="#" class="text-sm text-blue-500 hover:underline" onclick="event.preventDefault();">
+                                        Referencia: ${milestone.link_text}
+                                    </a>
+                                </div>
+
+                                <!-- --- Sección de Análisis con Gemini --- -->
+                                <div class="mt-5 pt-4 border-t border-gray-200 ${textAlign}">
+                                    <h4 class="font-semibold text-gray-800 ${textAlign}">✨ Análisis de Impacto (IA)</h4>
+                                    <p class="text-sm text-gray-500 ${textAlign} mb-3">Obtén un análisis del impacto práctico de este hito.</p>
+                                    <button 
+                                        class="gemini-btn bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                        data-id="${milestone.id}">
+                                        Analizar Impacto
+                                    </button>
+                                    <!-- Contenedor de Carga -->
+                                    <div id="loading-gemini-${milestone.id}" class="hidden mt-3 flex items-center ${textAlign === 'md:text-right' ? 'justify-end' : 'justify-start'}">
+                                        <div class="loader ease-linear rounded-full border-4 border-t-4 border-gray-200 h-6 w-6"></div>
+                                        <span class="ml-2 text-sm text-gray-500">Analizando...</span>
+                                    </div>
+                                    <!-- Contenedor de Resultado -->
+                                    <div id="result-gemini-${milestone.id}" class="gemini-result hidden mt-3 p-3 rounded-lg text-gray-700 text-sm ${textAlign === 'md:text-right' ? 'text-right' : 'text-left'}">
+                                    </div>
+                                </div>
+                                <!-- --- Fin Sección Gemini --- -->
+
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                `;
+                container.innerHTML += itemHTML;
+            });
+
+            // --- Lógica de Interacción (Toggle) ---
+            container.addEventListener('click', async (e) => {
+                // Lógica del botón "Ver más / Ver menos"
+                const button = e.target.closest('.toggle-btn');
+                if (button) {
+                    const targetId = button.dataset.target;
+                    const detailsEl = document.getElementById(targetId);
+                    
+                    if (detailsEl) {
+                        const isHidden = detailsEl.classList.contains('hidden');
+                        detailsEl.classList.toggle('hidden');
+                        button.classList.toggle('expanded', isHidden);
+                        button.textContent = isHidden ? 'Ver menos' : 'Ver más';
+                    }
+                }
+
+                // --- Lógica de Gemini ---
+                const geminiButton = e.target.closest('.gemini-btn');
+                if (geminiButton) {
+                    e.preventDefault();
+                    const milestoneId = geminiButton.dataset.id;
+                    const milestone = milestones.find(m => m.id == milestoneId);
+                    
+                    if (!milestone) return;
+
+                    const loadingDiv = document.getElementById(`loading-gemini-${milestoneId}`);
+                    const resultDiv = document.getElementById(`result-gemini-${milestoneId}`);
+
+                    // Mostrar loading y deshabilitar botón
+                    loadingDiv.classList.remove('hidden');
+                    resultDiv.classList.add('hidden'); // Ocultar resultado anterior
+                    resultDiv.textContent = '';
+                    geminiButton.disabled = true;
+
+                    try {
+                        // Construir el prompt
+                        const prompt = `Actúa como un experto en Derecho Internacional Privado.
+Basado en el siguiente hito:
+- Título: ${milestone.title}
+- Alcance: ${milestone.scope}
+- Mecanismo en Colombia: ${milestone.mechanism}
+
+Analiza y explica en un párrafo conciso (máximo 3-4 frases) cuál es el impacto práctico o la consecuencia más importante de este hito para el derecho colombiano.
+Responde en español.`;
+
+                        // Llamar a la API
+                        const analysis = await callGeminiAPI(prompt);
+                        
+                        // Mostrar resultado
+                        resultDiv.textContent = analysis;
+                        resultDiv.classList.remove('hidden');
+
+                    } catch (error) {
+                        console.error('Error llamando a la API de Gemini:', error);
+                        resultDiv.textContent = 'Error al generar el análisis. Por favor, inténtelo de nuevo más tarde.';
+                        resultDiv.classList.remove('hidden');
+                    } finally {
+                        // Ocultar loading y habilitar botón
+                        loadingDiv.classList.add('hidden');
+                        geminiButton.disabled = false;
+                    }
+                }
+            });
+        });
+    </script>
+</body>
+</html>
